@@ -12,6 +12,20 @@ function Assert-RegularPath([string]$Value) {
     if ($parent -eq $p) { break }; $p = $parent
   }
 }
+# Stream the pinned payload through SHA-256 without optional cmdlet autoloading.
+function Get-DesktopUpdateSha256([string]$Value) {
+  $hash = $null
+  $stream = $null
+  try {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.FileStream]::new($Value, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $digest = $hash.ComputeHash($stream)
+    return [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
+  } finally {
+    try { if ($stream) { $stream.Dispose() } }
+    finally { if ($hash) { $hash.Dispose() } }
+  }
+}
 # Every independent onefile start (including rollback) needs a fresh extraction.
 function Start-IndependentApp {
   $previous = $env:PYINSTALLER_RESET_ENVIRONMENT
@@ -110,7 +124,7 @@ try {
     $r.$field = Get-PinnedHandshakePath $r.$field $field $canonicalStage
   }
   if ($r.size -lt 1 -or $r.size -gt 536870912 -or (Get-Item -LiteralPath $r.payload).Length -ne $r.size) { throw 'Invalid payload size.' }
-  if ((Get-FileHash -LiteralPath $r.payload -Algorithm SHA256).Hash.ToLowerInvariant() -ne $r.sha256) { throw 'Invalid payload digest.' }
+  if ((Get-DesktopUpdateSha256 $r.payload) -ne $r.sha256) { throw 'Invalid payload digest.' }
   if (-not [IO.Directory]::Exists($r.workingDirectory)) { throw 'Restart working directory missing.' }
   $launch = @{ FilePath=$target; WorkingDirectory=$r.workingDirectory }
   if ($r.restartArguments) { $launch.ArgumentList = [string]$r.restartArguments }

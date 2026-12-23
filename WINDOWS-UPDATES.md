@@ -40,6 +40,7 @@ py -3.11 -m venv .venv-windows-build
 .\.venv-windows-build\Scripts\python.exe -m unittest discover -s tests -p "test_desktop*.py" -v
 .\.venv-windows-build\Scripts\python.exe windows-build/build.py
 powershell -NoProfile -File windows-build/test-helper.ps1
+.\.venv-windows-build\Scripts\python.exe windows-build/test-frozen.py
 ```
 
 CI additionally verifies PE product/version/original filename/icon and the actual
@@ -47,3 +48,13 @@ asset hash/size against the generated manifest. It uploads only dist/*.exe and
 update-windows.json; no source config, database, logs or credentials are artifacts.
 Native icon/tray/GUI and actual user install checks require Windows; WSL portable
 tests do not establish native packaging success.
+
+The helper normalizes rooted ready/proceed paths and pins them to canonical stage
+children, checking reparse points. Native fixtures require real NTFS 8.3 aliases;
+they fail explicitly if the environment cannot exercise equivalent short/long names.
+Independent replacement and rollback launches set PYINSTALLER_RESET_ENVIRONMENT=1.
+The outgoing app also resets DLL search state while spawning the staged helper,
+restores its own DLL path afterward, and removes extraction-anchored PATH entries
+only from the helper environment. Helper resources live outside _MEIPASS before
+shutdown. Native test-frozen.py builds real old/new onefile fixtures and tests both
+success and failed-start rollback after the old extraction directory is deleted.

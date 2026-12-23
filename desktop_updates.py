@@ -49,6 +49,34 @@ class _Redirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def helper_environment():
+    """The external helper must not retain an outgoing onefile runtime dependency."""
+    env = dict(os.environ)
+    env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    extraction = getattr(sys, '_MEIPASS', None)
+    if extraction:
+        extraction = os.path.normcase(os.path.abspath(extraction))
+        env['PATH'] = os.pathsep.join(part for part in env.get('PATH', '').split(os.pathsep)
+            if not (os.path.normcase(os.path.abspath(part)) == extraction or
+                    os.path.normcase(os.path.abspath(part)).startswith(extraction + os.sep)))
+    return env
+
+
+def spawn_helper(command):
+    # PyInstaller 6.17 Windows external-program guidance: reset inherited DLL
+    # search state during CreateProcess, then restore the still-running app.
+    import ctypes
+    setter = ctypes.windll.kernel32.SetDllDirectoryW
+    setter.argtypes = [ctypes.c_wchar_p]
+    setter.restype = ctypes.c_int
+    if not setter(None):
+        raise OSError('Cannot reset DLL search path for update helper.')
+    try:
+        return subprocess.Popen(command, env=helper_environment(), creationflags=subprocess.CREATE_NO_WINDOW)
+    finally:
+        setter(getattr(sys, '_MEIPASS', None))
+
+
 class DesktopUpdater:
     def __init__(self, application_id, repository, current_version, *, asset_name=None, opener=None):
         self.application_id = application_id
@@ -165,7 +193,7 @@ class DesktopUpdater:
             shutil.copyfile(Path(__file__).with_name('runtime-root-files.json'), stage / 'runtime-root-files.json')
             request = {'restartArguments': subprocess.list2cmdline(list(restart_args)), 'workingDirectory': os.getcwd(), 'target': sys.executable, 'payload': str(payload), 'parentPid': os.getpid(), 'format': 'exe', 'size': manifest['size'], 'sha256': manifest['sha256'], 'ready': str(stage/'ready'), 'proceed': str(stage/'proceed'), 'applicationId': self.application_id}
             (stage/'request.json').write_text(json.dumps(request), encoding='utf-8')
-            process = subprocess.Popen(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(helper), '-RequestFile', str(stage/'request.json')], creationflags=subprocess.CREATE_NO_WINDOW)
+            process = spawn_helper(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(helper), '-RequestFile', str(stage/'request.json')])
             until = time.monotonic() + 30
             while not (stage/'ready').exists():
                 if process.poll() is not None or time.monotonic() > until:

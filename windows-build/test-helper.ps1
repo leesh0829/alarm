@@ -15,6 +15,33 @@ try {
   $helper = Join-Path $PSScriptRoot '../apply-update.ps1'
   & powershell.exe -NoProfile -NonInteractive -File $helper -RequestFile $requestFile -ValidateOnly
   if ($LASTEXITCODE -ne 0) { throw 'Valid payload preflight failed' }
+  # Force a real 8.3/long spelling mismatch, independent of CI's default TEMP.
+  Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public class PythonFixturePaths { [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern uint GetShortPathName(string path, StringBuilder result, uint size); }'
+  $shortBuffer = New-Object Text.StringBuilder 32768
+  $length = [PythonFixturePaths]::GetShortPathName($stage, $shortBuffer, 32768)
+  if ($length -eq 0 -or $length -ge 32768) { throw 'Cannot obtain native short stage path' }
+  $shortStage = $shortBuffer.ToString()
+  if ([string]::Equals($shortStage, $stage, [StringComparison]::OrdinalIgnoreCase)) { throw 'Fixture requires an NTFS volume with real 8.3 aliases enabled; short-path test cannot be skipped' }
+  $request.ready = Join-Path $shortStage 'ready'
+  $request.proceed = Join-Path $shortStage 'proceed'
+  $request | ConvertTo-Json | Set-Content $requestFile -Encoding UTF8
+  & powershell.exe -NoProfile -NonInteractive -File $helper -RequestFile $requestFile -ValidateOnly
+  if ($LASTEXITCODE -ne 0) { throw 'Equivalent short handshake/long RequestFile rejected' }
+  $request.ready = Join-Path $stage 'ready'
+  $request.proceed = Join-Path $stage 'proceed'
+  $request | ConvertTo-Json | Set-Content $requestFile -Encoding UTF8
+  & powershell.exe -NoProfile -NonInteractive -File $helper -RequestFile (Join-Path $shortStage 'request.json') -ValidateOnly
+  if ($LASTEXITCODE -ne 0) { throw 'Equivalent long handshake/short RequestFile rejected' }
+  foreach ($bad in @('relative-ready', (Join-Path $stage 'other-ready'), (Join-Path $root 'ready'))) {
+    $request.ready = $bad
+    $request | ConvertTo-Json | Set-Content $requestFile -Encoding UTF8
+    $ErrorActionPreference = 'Continue'
+    & powershell.exe -NoProfile -NonInteractive -File $helper -RequestFile $requestFile -ValidateOnly 2>$null
+    $ErrorActionPreference = 'Stop'
+    if ($LASTEXITCODE -eq 0) { throw 'Unpinned handshake accepted' }
+  }
+  $request.ready = Join-Path $stage 'ready'
+  $request | ConvertTo-Json | Set-Content $requestFile -Encoding UTF8
   [IO.File]::WriteAllText((Join-Path $root 'settings.json'), 'user-data')
   Set-Content $request.proceed 'go'
   & powershell.exe -NoProfile -NonInteractive -File $helper -RequestFile $requestFile

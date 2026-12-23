@@ -107,9 +107,43 @@ class LifecycleTests(unittest.TestCase):
 
     def test_all_task_python_compiles(self):
         root = Path(__file__).resolve().parent.parent
-        paths = [root/'desktop_updates.py', root/'update_ui.py', root/'windows-build/build.py']
+        paths = [root/'desktop_updates.py', root/'update_ui.py', *list((root/'windows-build').glob('*.py'))]
         paths += list((root/'announce_watcher').glob('*.py')) if (root/'announce_watcher').exists() else [root/'windows_alarm_popup.py']
         for path in paths: compile(path.read_bytes(), str(path), 'exec')
+
+
+class HelperEnvironmentTests(unittest.TestCase):
+    def test_helper_environment_resets_onefile_and_filters_only_extraction_paths(self):
+        import os
+        from unittest.mock import patch
+        from desktop_updates import helper_environment
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = str(Path(directory)/'bundle')
+            keep = str(Path(directory)/'bundle-other')
+            incoming = {'PATH':os.pathsep.join([bundle, str(Path(bundle)/'dlls'),keep]), '_PYI_ARCHIVE_FILE':'app.exe'}
+            with patch.dict(os.environ, incoming, clear=True), patch('sys._MEIPASS', bundle, create=True):
+                result = helper_environment()
+                self.assertEqual(result['PYINSTALLER_RESET_ENVIRONMENT'], '1')
+                self.assertEqual(result['PATH'],keep)
+                self.assertNotIn('PYINSTALLER_RESET_ENVIRONMENT', os.environ)
+
+    def test_helper_spawn_resets_and_restores_dll_search_and_passes_environment(self):
+        from unittest.mock import patch, Mock
+        from desktop_updates import spawn_helper
+        setter = Mock(return_value=1)
+        windll = Mock(); windll.kernel32.SetDllDirectoryW = setter
+        with patch('ctypes.windll',windll,create=True), patch('sys._MEIPASS','old-runtime',create=True), patch('subprocess.CREATE_NO_WINDOW',0,create=True), patch('subprocess.Popen') as launch:
+            spawn_helper(['powershell.exe','owned-helper.ps1'])
+            self.assertEqual([c.args for c in setter.call_args_list],[(None,),('old-runtime',)])
+            self.assertEqual(launch.call_args.kwargs['env']['PYINSTALLER_RESET_ENVIRONMENT'],'1')
+
+    def test_failed_helper_spawn_restores_live_app_runtime(self):
+        from unittest.mock import patch, Mock
+        from desktop_updates import spawn_helper
+        setter=Mock(return_value=1); windll=Mock();windll.kernel32.SetDllDirectoryW=setter
+        with patch('ctypes.windll',windll,create=True), patch('sys._MEIPASS','old-runtime',create=True), patch('subprocess.CREATE_NO_WINDOW',0,create=True), patch('subprocess.Popen',side_effect=OSError('launch failed')):
+            with self.assertRaises(OSError): spawn_helper(['owned-helper.ps1'])
+        self.assertEqual(setter.call_args.args,('old-runtime',))
 
 if __name__ == '__main__': unittest.main()
 

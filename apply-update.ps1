@@ -12,6 +12,17 @@ function Assert-RegularPath([string]$Value) {
     if ($parent -eq $p) { break }; $p = $parent
   }
 }
+# Every independent onefile start (including rollback) needs a fresh extraction.
+function Start-IndependentApp {
+  $previous = $env:PYINSTALLER_RESET_ENVIRONMENT
+  try {
+    $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
+    Start-Process @launch -PassThru
+  } finally {
+    if ($null -eq $previous) { Remove-Item Env:PYINSTALLER_RESET_ENVIRONMENT -ErrorAction SilentlyContinue }
+    else { $env:PYINSTALLER_RESET_ENVIRONMENT = $previous }
+  }
+}
 $changed = New-Object 'System.Collections.Generic.List[object]'
 $success = $false
 try {
@@ -25,7 +36,16 @@ try {
   if ($root.TrimEnd('\') -eq $stage.TrimEnd('\') -or $root.StartsWith($stage + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Target is inside staging.' }
   foreach ($p in @($target, $r.payload, $stage)) { Assert-RegularPath $p }
   if ([IO.Path]::GetFullPath($r.payload) -ne (Join-Path $stage ('payload.' + $r.format))) { throw 'Invalid staged payload.' }
-  if ($r.ready -ne (Join-Path $stage 'ready') -or $r.proceed -ne (Join-Path $stage 'proceed')) { throw 'Invalid handshake.' }
+  # Windows PowerShell/.NET Framework can expand an existing 8.3 parent while
+  # normalizing RequestFile. Normalize both sides before exact filename pinning.
+  foreach ($field in @('ready', 'proceed')) {
+    if (-not [IO.Path]::IsPathRooted($r.$field)) { throw 'Invalid handshake.' }
+    $canonical = [IO.Path]::GetFullPath($r.$field)
+    $expected = [IO.Path]::GetFullPath((Join-Path $stage $field))
+    if (-not [string]::Equals($canonical, $expected, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid handshake.' }
+    Assert-RegularPath $canonical
+    $r.$field = $canonical
+  }
   if ($r.size -lt 1 -or $r.size -gt 536870912 -or (Get-Item -LiteralPath $r.payload).Length -ne $r.size) { throw 'Invalid payload size.' }
   if ((Get-FileHash -LiteralPath $r.payload -Algorithm SHA256).Hash.ToLowerInvariant() -ne $r.sha256) { throw 'Invalid payload digest.' }
   if (-not [IO.Directory]::Exists($r.workingDirectory)) { throw 'Restart working directory missing.' }
@@ -98,14 +118,14 @@ try {
   }
   $readyFile = Join-Path $stage 'startup-ready'
   $env:DESKTOP_UPDATE_READY_FILE = $readyFile
-  $new = Start-Process @launch -PassThru
+  $new = Start-IndependentApp
   Remove-Item Env:DESKTOP_UPDATE_READY_FILE
   $limit = [DateTime]::UtcNow.AddSeconds(60)
   while (-not (Test-Path -LiteralPath $readyFile)) {
     if ($new.HasExited -or [DateTime]::UtcNow -gt $limit) { throw 'Updated application did not report ready.' }; Start-Sleep -Milliseconds 200
   }
   $success = $true
-  [IO.File]::WriteAllText((Join-Path $stage 'result.txt'), 'Installed and restarted at original path; backup retained.')
+  [IO.File]::WriteAllText((Join-Path $stage 'result.txt'), 'Installed and restarted at original path; transaction payload and backup cleanup follows.')
 } catch {
   $failure = $_.Exception.Message
   Remove-Item Env:DESKTOP_UPDATE_READY_FILE -ErrorAction SilentlyContinue
@@ -122,9 +142,9 @@ try {
       if ($item.backup) { [IO.File]::Copy($item.backup, $item.destination, $true) }
       elseif (Test-Path -LiteralPath $item.destination) { [IO.File]::Delete($item.destination) }
     }
-    Start-Process @launch | Out-Null
+    Start-IndependentApp | Out-Null
   }
-  if ($parentExited -and $changed.Count -eq 0) { Start-Process @launch | Out-Null }
+  if ($parentExited -and $changed.Count -eq 0) { Start-IndependentApp | Out-Null }
   if ($stage) { [IO.File]::WriteAllText((Join-Path $stage 'result.txt'), $failure) }
   Write-Error $failure
   exit 1

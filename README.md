@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/branding/app-icon-v1/icon-256.png" alt="Alarm icon" width="128" height="128" />
+</p>
+
 # Windows Alarm Popup
 
 간단한 윈도우 기반 팝업 알람 앱입니다.

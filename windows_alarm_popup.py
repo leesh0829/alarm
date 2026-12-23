@@ -5,12 +5,18 @@ import os
 import subprocess
 import threading
 import time
+import sys
+from pathlib import Path
+from desktop_updates import mark_ready
+from update_ui import updater, manual_update, check_cli
 from ctypes import wintypes
 from datetime import datetime, timedelta
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+RESOURCE_DIR = Path(__file__).resolve().parent
+ICON_FILE = str(RESOURCE_DIR / "assets/branding/app-icon-v1/icon.ico")
+BASE_DIR = str(Path(sys.executable).resolve().parent) if getattr(sys, "frozen", False) else str(RESOURCE_DIR)
 CONFIG_FILE = os.path.join(BASE_DIR, "alarm_schedule.json")
 PID_FILE = os.path.join(BASE_DIR, "alarm_app.pid")
 STOP_FILE = os.path.join(BASE_DIR, "alarm_app.stop")
@@ -41,6 +47,7 @@ TPM_RIGHTBUTTON = 0x0002
 MENU_OPEN_CONFIG = 1001
 MENU_SHOW_STATUS = 1002
 MENU_EXIT_APP = 1003
+MENU_UPDATE = 1004
 
 WEEKDAY_MAP = {
     "mon": 0,
@@ -199,8 +206,37 @@ class NOTIFYICONDATAW(ctypes.Structure):
     ]
 
 
+if os.name == "nt":
+    # HANDLE-returning APIs must not use ctypes' default 32-bit int conversion.
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.DestroyIcon.argtypes = [wintypes.HICON]
+    user32.DestroyIcon.restype = wintypes.BOOL
+    kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+    user32.RegisterClassW.restype = wintypes.WORD
+    user32.UnregisterClassW.argtypes = [wintypes.LPCWSTR, wintypes.HINSTANCE]
+    user32.UnregisterClassW.restype = wintypes.BOOL
+    user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, hmenu_type, wintypes.HINSTANCE, ctypes.c_void_p]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    user32.DestroyWindow.restype = wintypes.BOOL
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    user32.GetMessageW.argtypes = [ctypes.POINTER(MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+    user32.GetMessageW.restype = wintypes.BOOL
+    user32.TranslateMessage.argtypes = [ctypes.POINTER(MSG)]
+    user32.TranslateMessage.restype = wintypes.BOOL
+    user32.DispatchMessageW.argtypes = [ctypes.POINTER(MSG)]
+    user32.DispatchMessageW.restype = lresult_type
+    shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+    shell32.Shell_NotifyIconW.restype = wintypes.BOOL
+
+
 def show_message(kind, title, message):
     root = tk.Tk()
+    root.iconbitmap(ICON_FILE)
     root.withdraw()
     try:
         if kind == "error":
@@ -334,6 +370,8 @@ class WinTrayIcon:
         self.thread = threading.Thread(target=self._message_loop, daemon=True)
         self.thread.start()
         self._ready.wait(timeout=5)
+        if not self.hwnd or not self.icon_handle:
+            raise RuntimeError("트레이 아이콘 초기화 실패")
 
     def stop(self):
         hwnd = self.hwnd
@@ -348,14 +386,19 @@ class WinTrayIcon:
         window_class.lpfnWndProc = self._wndproc
         window_class.hInstance = self.hinstance
         window_class.lpszClassName = self.class_name
-        window_class.hIcon = user32.LoadIconW(None, IDI_APPLICATION)
+        self.icon_handle = user32.LoadImageW(None, ICON_FILE, 1, 0, 0, 0x10 | 0x40)
+        if not self.icon_handle:
+            self._ready.set()
+            return
+        window_class.hIcon = self.icon_handle
 
         atom = user32.RegisterClassW(ctypes.byref(window_class))
         if not atom:
+            user32.DestroyIcon(self.icon_handle)
+            self.icon_handle = None
             self._ready.set()
             return
 
-        self.icon_handle = user32.LoadIconW(None, IDI_APPLICATION)
         self.hwnd = user32.CreateWindowExW(
             0,
             self.class_name,
@@ -373,6 +416,8 @@ class WinTrayIcon:
 
         if not self.hwnd:
             user32.UnregisterClassW(self.class_name, self.hinstance)
+            user32.DestroyIcon(self.icon_handle)
+            self.icon_handle = None
             self._ready.set()
             return
 
@@ -386,6 +431,8 @@ class WinTrayIcon:
 
         self.hwnd = None
         user32.UnregisterClassW(self.class_name, self.hinstance)
+        user32.DestroyIcon(self.icon_handle)
+        self.icon_handle = None
 
     def _notify_icon_data(self):
         data = NOTIFYICONDATAW()
@@ -409,6 +456,7 @@ class WinTrayIcon:
         menu = user32.CreatePopupMenu()
         user32.AppendMenuW(menu, MF_STRING, MENU_OPEN_CONFIG, "설정 파일 열기")
         user32.AppendMenuW(menu, MF_STRING, MENU_SHOW_STATUS, "상태 보기")
+        user32.AppendMenuW(menu, MF_STRING, MENU_UPDATE, "업데이트 확인")
         user32.AppendMenuW(menu, MF_STRING, MENU_EXIT_APP, "종료")
 
         cursor = POINT()
@@ -442,6 +490,9 @@ class WinTrayIcon:
             if command_id == MENU_SHOW_STATUS:
                 self.app.root.after(0, self.app.show_status_popup)
                 return 0
+            if command_id == MENU_UPDATE:
+                self.app.root.after(0, lambda: manual_update(self.app.shutdown, args=["start"]))
+                return 0
             if command_id == MENU_EXIT_APP:
                 self.app.root.after(0, self.app.shutdown)
                 return 0
@@ -461,6 +512,7 @@ class WinTrayIcon:
 class AlarmApp:
     def __init__(self):
         self.root = tk.Tk()
+        self.root.iconbitmap(ICON_FILE)
         self.root.withdraw()  # 메인창 숨김
         self.triggered = set()
         self.snoozed = []
@@ -751,6 +803,8 @@ class AlarmApp:
         self.tray_icon.start()
         thread = threading.Thread(target=self.scheduler_loop, daemon=True)
         thread.start()
+        self.root.after(0, mark_ready)
+        updater.check_async(lambda found: self.root.after(0, lambda: messagebox.showinfo("업데이트", f"새 안정 버전 {found['version']} 사용 가능. 트레이 메뉴에서 업데이트 확인을 선택하세요.", parent=self.root)))
         self.root.mainloop()
         self.running = False
         remove_file(PID_FILE)
@@ -762,7 +816,7 @@ def parse_args():
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["start", "stop", "status"],
+        choices=["start", "stop", "status", "check-updates", "update", "version", "smoke-test"],
         default="start",
         help="start: 실행, stop: 종료, status: 상태 확인",
     )
@@ -772,7 +826,19 @@ def parse_args():
 if __name__ == "__main__":
     args = parse_args()
 
-    if args.command == "stop":
+    if args.command == "version":
+        from app_version import VERSION
+        print(VERSION)
+    elif args.command == "smoke-test":
+        assert Path(ICON_FILE).is_file()
+        assert Path(__file__).with_name("apply-update.ps1").is_file()
+        root = tk.Tk(); root.iconbitmap(ICON_FILE); root.update(); root.destroy()
+    elif args.command == "check-updates":
+        try: check_cli()
+        except Exception as exc: print(f"Update check unavailable: {exc}")
+    elif args.command == "update":
+        manual_update(args=["start"])
+    elif args.command == "stop":
         ok, message = stop_running_app()
         print(message)
         show_message("info" if ok else "error", "알람 종료", message)

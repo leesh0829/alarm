@@ -1,0 +1,55 @@
+name: Windows standalone
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r windows-build/requirements.txt 
+      - run: python -m unittest discover -s tests -p "test_desktop*.py" -v
+      - run: python windows-build/build.py
+      - shell: powershell
+        run: |
+          $errors = $null; $tokens = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path apply-update.ps1), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw $errors }
+          $manifest = Get-Content dist/update-windows.json -Raw | ConvertFrom-Json
+          $exe = Get-ChildItem dist/*.exe | Select-Object -First 1
+          $expected = $manifest.assetUrl.Split('/')[-1]
+          if ($exe.Name -ne $expected -or $exe.Length -ne $manifest.size -or (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.sha256) { throw 'Asset manifest mismatch' }
+          if ($exe.VersionInfo.ProductVersion -ne $manifest.version -or $exe.VersionInfo.OriginalFilename -ne $expected -or -not $exe.VersionInfo.ProductName) { throw 'Wrong PE identity/version' }
+          Add-Type -AssemblyName System.Drawing
+          $icon = [Drawing.Icon]::ExtractAssociatedIcon($exe.FullName)
+          if (-not $icon) { throw 'Missing PE icon' }; $icon.Dispose()
+      - shell: powershell
+        run: ./windows-build/test-helper.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-standalone
+          path: |
+            dist/*.exe
+            dist/update-windows.json
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-standalone
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" dist/* --title "$RELEASE_TAG" --generate-notes

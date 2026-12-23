@@ -2,3 +2,9 @@ alarm_schedule.json
 alarm_app.pid
 alarm_app.stop
 __pycache__/
+
+.venv-windows-build/
+build/
+dist/
+*.spec
+windows-build/version-resource.txt

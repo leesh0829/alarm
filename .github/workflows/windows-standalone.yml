@@ -2,6 +2,7 @@ name: Windows standalone
 on:
   workflow_dispatch:
   push:
+    branches: ['task/python-windows-updates']
     tags: ['v*']
 permissions:
   contents: read

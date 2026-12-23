@@ -122,3 +122,6 @@ public static class PortablePathAliases {
   if ($LASTEXITCODE -eq 0 -or (Get-FileHash $target -Algorithm SHA256).Hash -ne $originalHash) { throw 'Cancellation did not preserve original' }
   Write-Output 'EXE preflight, restart args/CWD, user data, ready handshake, cancellation, corruption and rollback passed'
 } finally { Remove-Item -LiteralPath $stage,$root -Recurse -Force }
+# Expected-negative child exits must not become this successful harness exit.
+# Reached only after every assertion and the terminating-error cleanup succeeded.
+exit 0

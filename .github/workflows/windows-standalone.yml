@@ -32,6 +32,14 @@ jobs:
       - shell: powershell
         run: ./windows-build/test-helper.ps1
       - run: python windows-build/test-frozen.py
+      - name: Preserve isolated frozen fixture failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frozen-fixture-failure
+          path: .update-test-diagnostics/frozen-failure/
+          include-hidden-files: true
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: windows-standalone

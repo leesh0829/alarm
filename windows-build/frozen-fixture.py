@@ -7,6 +7,8 @@ import shutil
 import sys
 import time
 from desktop_updates import DesktopUpdater, mark_ready
+import desktop_updates
+from frozen_diagnostics import HelperCapture
 
 bundle = Path(__file__).resolve().parent
 version = (bundle/'fixture-version.txt').read_text().strip()
@@ -25,7 +27,18 @@ if mode == 'begin':
         'sha256':hashlib.sha256(payload.read_bytes()).hexdigest(),
         'assetUrl':'https://github.com/leesh0829/alarm/releases/download/v0.2.0/Fixture.exe',
         'releaseUrl':'https://github.com/leesh0829/alarm/releases/tag/v0.2.0'}
-    prepared = updater.prepare(manifest, ['resumed', str(root), 'config with spaces.json'])
+    # Wrap only the fixture's process capture; actual spawn env/DLL/reset logic runs.
+    native_popen = desktop_updates.subprocess.Popen
+    capture = HelperCapture(root, native_popen)
+    desktop_updates.subprocess.Popen = capture.popen
+    try:
+        prepared = updater.prepare(manifest, ['resumed', str(root), 'config with spaces.json'])
+    except Exception as error:
+        capture.record('prepare-failed', error)
+        raise
+    finally:
+        desktop_updates.subprocess.Popen = native_popen
+    capture.record('prepared')
     (root/'transaction.json').write_text(json.dumps({'stage':str(prepared.stage), 'helperPid':prepared.process.pid}))
     prepared.commit(lambda: None, lambda: None)
 elif mode == 'resumed':

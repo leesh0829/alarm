@@ -23,6 +23,75 @@ function Start-IndependentApp {
     else { $env:PYINSTALLER_RESET_ENVIRONMENT = $previous }
   }
 }
+# Resolve an existing directory through its native handle, independently of any
+# future handshake leaf. GetFullPath alone does not establish 8.3 alias identity.
+function Get-CanonicalExistingDirectory([string]$Value) {
+  $full = [IO.Path]::GetFullPath($Value)
+  Assert-RegularPath $full
+  if (-not [IO.Directory]::Exists($full)) { throw 'Handshake parent directory does not exist.' }
+  if (-not ('DesktopUpdateDirectoryPaths' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class DesktopUpdateDirectoryPaths {
+  [DllImport("kernel32.dll", EntryPoint = "CreateFileW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder result, uint capacity, uint flags);
+  public static string Resolve(string directory) {
+    // Metadata only, share read/write/delete, OPEN_EXISTING, directory handle.
+    using (SafeFileHandle handle = CreateFileW(directory, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+      if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+      int capacity = 512;
+      while (capacity <= 32768) {
+        StringBuilder result = new StringBuilder(capacity);
+        // FILE_NAME_NORMALIZED | VOLUME_NAME_DOS (both zero), never OPENED.
+        uint length = GetFinalPathNameByHandleW(handle, result, (uint)capacity, 0);
+        if (length == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (length < capacity) {
+          string path = result.ToString();
+          if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + path.Substring(8);
+          if (path.StartsWith(@"\\?\", StringComparison.Ordinal) && path.Length > 6 && path[5] == ':') return path.Substring(4);
+          throw new IOException("Unsupported canonical directory namespace.");
+        }
+        if (length >= 32768) break;
+        capacity = checked((int)length + 1);
+      }
+      throw new PathTooLongException("Canonical directory exceeds the supported bound.");
+    }
+  }
+}
+'@
+  }
+  $canonical = [DesktopUpdateDirectoryPaths]::Resolve($full)
+  Assert-RegularPath $canonical
+  return $canonical
+}
+function Get-PinnedHandshakePath([string]$Value, [string]$Field, [string]$CanonicalStage) {
+  $parent = '<unresolved>'
+  $canonicalParent = '<unresolved>'
+  try {
+    # Reject drive-relative/root-relative/device paths as well as unrooted paths.
+    if (-not [IO.Path]::IsPathRooted($Value) -or $Value -notmatch '^(?:[A-Za-z]:[\\/]|\\\\(?![?.][\\/])[^\\/]+[\\/][^\\/]+[\\/])') { throw 'A fully rooted path is required.' }
+    if ($Value -match '(^|[\\/])\.{1,2}([\\/]|$)') { throw 'Traversal components are not allowed.' }
+    if (-not [string]::Equals([IO.Path]::GetFileName($Value), $Field, [StringComparison]::OrdinalIgnoreCase)) { throw 'The handshake leaf is not pinned.' }
+    Assert-RegularPath $Value
+    $full = [IO.Path]::GetFullPath($Value)
+    $parent = [IO.Path]::GetDirectoryName($full)
+    $canonicalParent = Get-CanonicalExistingDirectory $parent
+    if (-not [string]::Equals($canonicalParent, $CanonicalStage, [StringComparison]::OrdinalIgnoreCase)) { throw 'The handshake parent is outside staging.' }
+    $trusted = Join-Path $CanonicalStage $Field
+    Assert-RegularPath $trusted
+    return $trusted
+  } catch {
+    # Only path identities are diagnostic; never print the request or its tokens.
+    throw "Invalid handshake: field=$Field input=$Value parent=$parent canonicalParent=$canonicalParent canonicalStage=$CanonicalStage; $($_.Exception.Message)"
+  }
+}
 $changed = New-Object 'System.Collections.Generic.List[object]'
 $success = $false
 try {
@@ -36,15 +105,9 @@ try {
   if ($root.TrimEnd('\') -eq $stage.TrimEnd('\') -or $root.StartsWith($stage + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Target is inside staging.' }
   foreach ($p in @($target, $r.payload, $stage)) { Assert-RegularPath $p }
   if ([IO.Path]::GetFullPath($r.payload) -ne (Join-Path $stage ('payload.' + $r.format))) { throw 'Invalid staged payload.' }
-  # Windows PowerShell/.NET Framework can expand an existing 8.3 parent while
-  # normalizing RequestFile. Normalize both sides before exact filename pinning.
+  $canonicalStage = Get-CanonicalExistingDirectory $stage
   foreach ($field in @('ready', 'proceed')) {
-    if (-not [IO.Path]::IsPathRooted($r.$field)) { throw 'Invalid handshake.' }
-    $canonical = [IO.Path]::GetFullPath($r.$field)
-    $expected = [IO.Path]::GetFullPath((Join-Path $stage $field))
-    if (-not [string]::Equals($canonical, $expected, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid handshake.' }
-    Assert-RegularPath $canonical
-    $r.$field = $canonical
+    $r.$field = Get-PinnedHandshakePath $r.$field $field $canonicalStage
   }
   if ($r.size -lt 1 -or $r.size -gt 536870912 -or (Get-Item -LiteralPath $r.payload).Length -ne $r.size) { throw 'Invalid payload size.' }
   if ((Get-FileHash -LiteralPath $r.payload -Algorithm SHA256).Hash.ToLowerInvariant() -ne $r.sha256) { throw 'Invalid payload digest.' }

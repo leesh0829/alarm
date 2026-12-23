@@ -1,0 +1,49 @@
+{
+  "project": "Alarm",
+  "version": 1,
+  "generator": "OpenAI built-in imagegen",
+  "prompt": "Use case: logo-brand. Asset type: final production square app icon, one icon only. Style: beautifully crafted modern app icon, crisp bold illustrated shapes, subtle sculptural depth, restrained soft lighting, high contrast, clean silhouette readable at 32 pixels, polished indie software identity. Composition: square 1:1 canvas, fully opaque colored background filling the entire canvas edge to edge, center the main emblem inside the middle 72 percent, generous consistent safe margin, no outer frame, no presentation mockup. No lettering, no words, no watermark, no tiny details, no collage, no multiple icons. Project context: Alarm. Subject: a cheerful rounded ivory alarm clock with two golden bells and one bold clock hand, a tiny coral notification dot, representing a gentle desktop reminder app. Palette: burnt orange background, warm ivory clock, honey gold bells and coral dot.",
+  "scope": "Branding artwork only; no application configuration or runtime changes.",
+  "files": [
+    {
+      "file": "apple-touch-icon.png",
+      "sha256": "2e305c21561cc8534909364a50f3ddb5f6ff6b8cd9c840a4e4243cbfc88b04a4"
+    },
+    {
+      "file": "icon-16.png",
+      "sha256": "485ed070235b48da07aac2da6d2c9b204f15078a95bae1f48c218b8ca7ecc6e3"
+    },
+    {
+      "file": "icon-192.png",
+      "sha256": "339dcf53c24a59cc081d46d8be05753816891f47327717100d688db27168033b"
+    },
+    {
+      "file": "icon-256.png",
+      "sha256": "16c08324b43f21534a8ab7138caff9f79c19f17c3075c781b4558008d05c24dd"
+    },
+    {
+      "file": "icon-32.png",
+      "sha256": "2b329a6b1e04012e77e68b92ae7c132800e1dfd12383626efcc66ad2aeb14ef9"
+    },
+    {
+      "file": "icon-512.png",
+      "sha256": "0579c1d8cf625173c0456c03954a316a45d7386eec4e5d41abeba797223f4967"
+    },
+    {
+      "file": "icon-64.png",
+      "sha256": "8ad04d09435add16081f532d14f19f28664cdd2d1b272b24a49ee69fcf8b7e6d"
+    },
+    {
+      "file": "icon.ico",
+      "sha256": "e434b56d751a82cc3352750e0a9abea0685aae6fd4e2187be1b548c44b69ec08"
+    },
+    {
+      "file": "icon.png",
+      "sha256": "7c590c978ffd6fa62142be5868be40df00fd261b9f5a7fada41ff45cf4369622"
+    },
+    {
+      "file": "source.png",
+      "sha256": "6bfb298a277cd61d3565affa22adac27bdc208b93dbc63a461645ce556ef44ce"
+    }
+  ]
+}

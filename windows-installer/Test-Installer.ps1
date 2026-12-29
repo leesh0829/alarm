@@ -9,7 +9,7 @@ $metadata = Get-Content (Join-Path $root ($config.output + '/setup-windows.json'
 $setup = Join-Path $root ($config.output + '/' + $metadata.assetUrl.Split('/')[-1])
 $payload = Join-Path $root $config.payload
 $expectedHash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash
-$ownedRoot = Join-Path $env:TEMP ('toy-installer-fixture-' + [Guid]::NewGuid().ToString('N'))
+$ownedRoot = Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp') ('toy-installer-fixture-' + [Guid]::NewGuid().ToString('N'))
 $first = Join-Path $ownedRoot 'first install with spaces'
 $second = Join-Path $ownedRoot 'second install with spaces'
 $hive = if ($config.machineScope) { [Microsoft.Win32.RegistryHive]::LocalMachine } else { [Microsoft.Win32.RegistryHive]::CurrentUser }
@@ -35,7 +35,8 @@ function Assert-Installed([string]$directory) {
     if (-not (Test-Path -LiteralPath $exe) -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedHash) { throw 'Installer payload differs from the verified published runtime.' }
     $shell = New-Object -ComObject WScript.Shell
     foreach ($link in @($desktopLink,(Join-Path $menuFolder ($config.name + '.lnk')))) {
-        if (-not (Test-Path -LiteralPath $link) -or $shell.CreateShortcut($link).TargetPath -ne $exe) { throw 'Installer shortcut does not point to the selected installation directory.' }
+        $actual = if (Test-Path -LiteralPath $link) { $shell.CreateShortcut($link).TargetPath } else { '(missing shortcut)' }
+        if ($actual -ne $exe) { throw ('Shortcut mismatch: ' + $link + '; expected=' + $exe + '; actual=' + $actual) }
     }
     $key = $registry.OpenSubKey($appKey)
     try { if (-not $key -or $key.GetValue('InstallLocation') -ne $directory) { throw 'Custom installation directory was not retained.' } } finally { if ($key) { $key.Dispose() } }

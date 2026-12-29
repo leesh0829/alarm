@@ -2,7 +2,7 @@ name: Windows standalone
 on:
   workflow_dispatch:
   push:
-    branches: ['task/python-windows-updates']
+    branches: ['main', 'task/python-windows-updates', 'codex/**']
     tags: ['v*']
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path apply-update.ps1), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count) { throw $errors }
           $manifest = Get-Content dist/update-windows.json -Raw | ConvertFrom-Json
-          $exe = Get-ChildItem dist/*.exe | Select-Object -First 1
+          $exe = Get-Item (Join-Path dist ($manifest.assetUrl.Split('/')[-1]))
           $expected = $manifest.assetUrl.Split('/')[-1]
           if ($exe.Name -ne $expected -or $exe.Length -ne $manifest.size -or (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.sha256) { throw 'Asset manifest mismatch' }
           if ($exe.VersionInfo.ProductVersion -ne $manifest.version -or $exe.VersionInfo.OriginalFilename -ne $expected -or $exe.VersionInfo.ProductName -ne 'Alarm') { throw 'Wrong PE identity/version' }
@@ -40,12 +40,24 @@ jobs:
           path: .update-test-diagnostics/frozen-failure/
           include-hidden-files: true
           if-no-files-found: ignore
+      - name: Build and verify Windows installation wizard
+        shell: powershell
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $compiler)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
+          }
+          python windows-installer/build.py
+          if ($LASTEXITCODE -ne 0) { throw 'Setup.exe compilation failed' }
+          ./windows-installer/Test-Installer.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: windows-standalone
           path: |
             dist/*.exe
             dist/update-windows.json
+            dist/setup-windows.json
   publish:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')

@@ -85,3 +85,10 @@ python windows_alarm_popup.py status
 - 잘못된 형식은 팝업으로 에러를 알려주고 기본 설정으로 fallback 합니다.
 - 시간 값은 `16:27` 형식이 기본이며, 실수로 `16,27`처럼 써도 자동 보정합니다.
 - 알람 팝업에서 `5분 후 다시` 버튼으로 스누즈할 수 있습니다.
+
+
+## Windows 설치 마법사
+
+[Releases](https://github.com/leesh0829/alarm/releases)에서 **Alarm-0.1.1-Setup.exe**를 내려받아 실행하세요. 설치 경로를 선택하면 시작 메뉴·바탕화면 바로가기와 Windows 앱 제거 항목이 등록됩니다. 기본 경로는 `%LOCALAPPDATA%\Programs\Alarm`입니다.
+
+기존 앱은 정상 종료한 뒤 같은 설치 경로에 업데이트하세요. 재설치·제거는 설정과 사용자 데이터를 지우지 않습니다. 함께 있는 `Alarm.exe`와 `update-windows.json`은 기존 자동 업데이트 호환용이며, 처음 설치할 때는 **Setup.exe**를 선택하세요.

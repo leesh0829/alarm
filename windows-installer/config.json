@@ -1,0 +1,13 @@
+{
+  "id": "Alarm",
+  "name": "Alarm",
+  "applicationId": "alarm",
+  "repository": "leesh0829/alarm",
+  "versionSource": "app_version.py",
+  "payload": "dist/Alarm.exe",
+  "icon": "assets/branding/app-icon-v1/icon.ico",
+  "machineScope": false,
+  "output": "dist",
+  "executable": "Alarm.exe",
+  "directory": "Alarm"
+}
